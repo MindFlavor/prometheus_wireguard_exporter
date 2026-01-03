@@ -97,8 +97,8 @@ impl TryFrom<&str> for WireGuard {
             let endpoint = if v.len() == 5 {
                 // this is the local interface
                 Endpoint::Local(LocalEndpoint {
-                    public_key: v[1].to_owned(),
-                    private_key: v[2].into(),
+                    private_key: v[1].into(),
+                    public_key: v[2].to_owned(),
                     local_port: v[3].parse::<u16>().unwrap(),
                     persistent_keepalive: to_bool(v[4]),
                 })
@@ -203,6 +203,11 @@ impl WireGuard {
         } else {
             None
         };
+        let mut pc_local_port_number = PrometheusMetric::build()
+            .with_name("wireguard_local_port_number")
+            .with_metric_type(MetricType::Gauge)
+            .with_help("Local port Wireguard is listening on")
+            .build();
 
         // Here we make sure we process the interfaces in the
         // lexicographical order.
@@ -344,12 +349,20 @@ impl WireGuard {
                     pc_latest_handshake.render_and_append_instance(
                         &instance.with_value(ep.latest_handshake.into()),
                     );
+                } else if let Endpoint::Local(ep) = endpoint {
+                    debug!("WireGuard::render_with_names ep == {:?}", ep);
+                    let instance = PrometheusInstance::new()
+                        .with_label("interface", interface.as_str())
+                        .with_label("public_key", ep.public_key.as_str());
+                    pc_local_port_number
+                        .render_and_append_instance(&instance.clone().with_value(ep.local_port))
+                        .render();
                 }
             }
         }
 
         format!(
-            "{}\n{}\n{}{}",
+            "{}\n{}\n{}{}\n{}",
             pc_sent_bytes_total.render(),
             pc_received_bytes_total.render(),
             pc_latest_handshake.render(),
@@ -357,7 +370,8 @@ impl WireGuard {
                 // this row adds pc_latest_handshake_delay only if configured
                 || "".to_owned(),
                 |pc_latest_handshake_delay| format!("\n{}", pc_latest_handshake_delay.render())
-            )
+            ),
+            pc_local_port_number.render(),
         )
     }
 }
@@ -685,5 +699,21 @@ wireguard_latest_handshake_seconds{interface=\"wg0\",public_key=\"sUsR6xufQQ8Tf0
 
         let prometheus = wg.render_with_names(Some(&pehm), &options);
         assert_eq!(prometheus, REF_JSON);
+    }
+
+    #[test]
+    fn test_parse_local_endpoint() {
+        let a = WireGuard::try_from(TEXT).unwrap();
+        println!("{:?}", a);
+        assert!(a.interfaces.len() == 3);
+        assert!(a.interfaces["wg0"].len() == 6);
+
+        let e0 = match &a.interfaces["wg0"][0] {
+            Endpoint::Local(le) => le,
+            Endpoint::Remote(_) => panic!(),
+        };
+
+        assert_eq!(e0.local_port, 51820);
+        assert_eq!(e0.public_key, "0000u8LWR682knVm350lnuqlCJzw5SNLW9Nf96P+m8=");
     }
 }
