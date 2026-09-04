@@ -334,12 +334,10 @@ impl WireGuard {
                         });
 
                     pc_sent_bytes_total
-                        .render_and_append_instance(&instance.clone().with_value(ep.sent_bytes))
-                        .render();
+                        .render_and_append_instance(&instance.clone().with_value(ep.sent_bytes));
 
                     pc_received_bytes_total
-                        .render_and_append_instance(&instance.clone().with_value(ep.received_bytes))
-                        .render();
+                        .render_and_append_instance(&instance.clone().with_value(ep.received_bytes));
 
                     pc_latest_handshake.render_and_append_instance(
                         &instance.with_value(ep.latest_handshake.into()),
