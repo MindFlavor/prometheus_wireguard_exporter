@@ -50,6 +50,9 @@ pub enum ExporterError {
 
     #[error("PeerEntry parse error: {}", e)]
     PeerEntryParseError { e: PeerEntryParseError },
+
+    #[error("netlink error: {}", e)]
+    Netlink { e: String },
 }
 
 impl From<PeerEntryParseError> for ExporterError {

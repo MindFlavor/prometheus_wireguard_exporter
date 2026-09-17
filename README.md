@@ -16,12 +16,13 @@
 
 ## Intro
 
-A Prometheus exporter for [WireGuard](https://www.wireguard.com), written in Rust. This tool exports the `wg show all dump` (or `wg show <interface> dump` if you specify a config file) results in a format that [Prometheus](https://prometheus.io/) can understand. The exporter is very light on your server resources, both in terms of memory and CPU usage. It's also built for Docker for the following CPU architectures: `amd64`, `386`, `arm64`, `armv7` and `armv6`.
+A Prometheus exporter for [WireGuard](https://www.wireguard.com), written in Rust. This tool exports the WireGuard status in a format that [Prometheus](https://prometheus.io/) can understand. On Linux the status is queried directly from the kernel through the generic netlink interface, so no `wg` executable (and no `sudo`) is required; the legacy `wg show all dump` (or `wg show <interface> dump` if you specify a config file) behavior is still available with `-b wg`. The exporter is very light on your server resources, both in terms of memory and CPU usage. It's also built for Docker for the following CPU architectures: `amd64`, `386`, `arm64`, `armv7` and `armv6`.
 
 ![](extra/01.png)
 
 ## Changelog
 
+* The exporter now reads the WireGuard state directly from the kernel through generic netlink on Linux. The legacy `wg show ... dump` backend can be selected with `-b wg` (or with the `-a true` shorthand).
 * From release [3.6.4](https://github.com/MindFlavor/prometheus_wireguard_exporter/releases/tag/3.6.4) the exporter optionally calculates the delta, in seconds, since the last handshake. The metric is `wireguard_latest_handshake_delay_seconds`. Thanks to [mmahacek](https://github.com/mmahacek) for the [idea](https://github.com/MindFlavor/prometheus_wireguard_exporter/issues/100).
 * From release [3.6.3](https://github.com/MindFlavor/prometheus_wireguard_exporter/releases/tag/3.6.3) the exporter automatically parses the systemd-networkd's peer syntax too (`[WireGuardPeer]` rather than `[Peer]`). Thanks to [mbonino](https://github.com/mbonino) for the PR (see https://github.com/MindFlavor/prometheus_wireguard_exporter/pull/92).
 * From release [3.6.1](https://github.com/MindFlavor/prometheus_wireguard_exporter/releases/tag/3.6.1) the exporter correctly escapes the double quotes in `friendly_name`. Thanks to [Steven Wood](https://github.com/stvnw) for finding the bug in #82.
@@ -49,8 +50,10 @@ Coming soon, subcribe to [#59](https://github.com/MindFlavor/prometheus_wireguar
 1. Download and run the container with:
 
     ```sh
-    docker run -d --net=host --cap-add=NET_ADMIN --name wgexporter mindflavor/prometheus-wireguard-exporter
+    docker run -d --net=host --name wgexporter mindflavor/prometheus-wireguard-exporter
     ```
+
+    The default `netlink` backend does not need any capability. If you use the legacy backend (`-b wg`, for example because the container is not allowed to use netlink), add `--cap-add=NET_ADMIN` as before.
 
     ⚠️ If you encounter time issues on your 32 bit operating system, [check this](https://wiki.alpinelinux.org/wiki/Release_Notes_for_Alpine_3.13.0#time64_requirements)
 
@@ -72,9 +75,9 @@ docker build -t mindflavor/prometheus_wireguard_exporter https://github.com/Mind
 
 ### Build from source
 
-1. You need [Rust](https://www.rust-lang.org/tools/install) installed
+1. You need [Rust](https://www.rust-lang.org/tools/install) installed (1.75 or newer when building for Linux)
 1. You need [WireGuard](https://www.wireguard.com) installed on your host
-1. You need `wg` accessible in your path. The tool will call `wg show <interface(s)>|all dump` and of course will fail if the `wg` executable is not found.
+1. If you use the legacy `wg` backend (`-b wg`, which is also the only backend available on non-Linux systems) you need `wg` accessible in your path. The tool will call `wg show <interface(s)>|all dump` and of course will fail if the `wg` executable is not found.
 1. You need some Wireguard interfaces running
 1. You need `git` installed
 1. Clone the repository with
@@ -119,16 +122,28 @@ prometheus_wireguard_exporter -a true -v true <...>
 | Parameter | Env | Mandatory | Valid values | Default | Accepts multiple occurrences? | Description |
 | -- | -- | -- | -- | -- | -- | -- |
 | `-v` | `PROMETHEUS_WIREGUARD_EXPORTER_VERBOSE_ENABLED` | No | `true` or `false` | `false` | No | Enable verbose mode.
-| `-a` | `PROMETHEUS_WIREGUARD_EXPORTER_PREPEND_SUDO_ENABLED` | No | `true` or `false` | `false` | No | Prepends sudo to `wg` commands.
+| `-a` | `PROMETHEUS_WIREGUARD_EXPORTER_PREPEND_SUDO_ENABLED` | No | `true` or `false` | `false` | No | Prepends sudo to the `wg` commands. Implies `--backend wg`.
+| `-b` | `PROMETHEUS_WIREGUARD_EXPORTER_BACKEND` | No | `netlink` or `wg` | `netlink` on Linux, `wg` elsewhere | No | Data source: `netlink` queries the kernel directly, `wg` runs the legacy `wg show ... dump` commands.
 | `-l` | `PROMETHEUS_WIREGUARD_EXPORTER_ADDRESS` | No | Any valid IP address | `0.0.0.0` | No | Specify the service address. This is the address your Prometheus instance should point to.
 | `-p` | `PROMETHEUS_WIREGUARD_EXPORTER_PORT` | No | Any valid port number | `9586` | No | Specify the service port. This is the port your Prometheus instance should point to.
 | `-n` | `PROMETHEUS_WIREGUARD_EXPORTER_CONFIG_FILE_NAMES` | No | Path to the wireguard configuration file | | Yes | This flag adds the *friendly_name* attribute or the *friendly_json* attributes to the exported entries. See [Friendly tags](#friendly-tags) for more details. Multiple files are allowed (they will be merged as a single file in memory so avoid duplicates).
 | `-s` | `PROMETHEUS_WIREGUARD_EXPORTER_SEPARATE_ALLOWED_IPS_ENABLED` | No | `true` or `false` | `false` | No | Enable the allowed ip + subnet split mode for the labels.
 | `-r` | `PROMETHEUS_WIREGUARD_EXPORTER_EXPORT_REMOTE_IP_AND_PORT_ENABLED` | No | `true` or `false` | `false` | No | Exports peer's remote ip and port as labels (if available).
-| `-i` | `PROMETHEUS_WIREGUARD_EXPORTER_INTERFACES` | No | Your interface name(s) | `all` | Yes | Specifies the interface(s) passed to the `wg show <interface> dump` parameter. Multiple parameters are allowed.
+| `-i` | `PROMETHEUS_WIREGUARD_EXPORTER_INTERFACES` | No | Your interface name(s) | `all` | Yes | Specifies the interface(s) to query. With the `wg` backend they are passed to the `wg show <interface> dump` command. Multiple parameters are allowed.
 | `-d` | `EXPORT_LATEST_HANDSHAKE_DELAY` | No | `true` or `false` | `false` | No | Adds the `wireguard_latest_handshake_delay_seconds` metric that automatically calculates the seconds passed since the last handshake. 
 
 Keep in mind that command line values take precedence over environment variables.
+
+### Backends
+
+The exporter can read the WireGuard status in two ways:
+
+| Backend | Flag | Notes |
+| -- | -- | -- |
+| `netlink` | `-b netlink` | Default on Linux. Queries the kernel directly through generic netlink: no `wg` executable, no `sudo` and no extra capability are required. |
+| `wg` | `-b wg` | Legacy behavior. Runs `wg show <interface(s)>|all dump`; add `-a true` to prepend `sudo`. This is the only backend available on non-Linux systems. |
+
+`-a true` is a shorthand for `-b wg -a true`. Combining it with an explicit `-b netlink` is an error.
 
 Once started, the tool will listen on the specified port (or the default one, 9586, if not specified) and return a Prometheus valid response at the url `/metrics`. So to check if the tool is working properly simply browse the `http://localhost:9586/metrics` (or whichever port you choose).
 
@@ -264,7 +279,7 @@ wireguard_latest_handshake_seconds{interface="wg0",public_key="wTjv6hS6fKfNK+SzO
 
 ### Systemd service file
 
-Now add the exporter to the Prometheus exporters as usual. I recommend to start it as a service. It's necessary to run it as root or configure a sudo rule (if there is a non-root way to call `wg show all dump` please let me know). My systemd service file is like this one:
+Now add the exporter to the Prometheus exporters as usual. I recommend to start it as a service. With the default `netlink` backend no privileges are required and the exporter can run as an unprivileged user. If you use the legacy `wg` backend (`-b wg`) you need to run it as root or configure a sudo rule. My systemd service file is like this one:
 
 ```ini
 [Unit]

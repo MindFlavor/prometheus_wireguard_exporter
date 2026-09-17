@@ -365,6 +365,7 @@ impl WireGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::Backend;
 
     const TEXT : &'static str = "wg0\t000q4qAC0ExW/BuGSmVR1nxH9JAXT6g9Wd3oEGy5lA=\t0000u8LWR682knVm350lnuqlCJzw5SNLW9Nf96P+m8=\t51820\toff
 wg0\t2S7mA0vEMethCNQrJpJKE81/JmhgtB+tHHLYQhgM6kk=\t(none)\t37.159.76.245:29159\t10.70.0.2/32,10.70.0.66/32\t1555771458\t10288508\t139524160\toff
@@ -434,6 +435,7 @@ wg0\tsUsR6xufQQ8Tf0FuyY9tfEeYdhVMeFelr4ZMUrj+B0E=\t(none)\t10.211.123.128:51820\
         let options = Options {
             verbose: true,
             prepend_sudo: true,
+            backend: Backend::Wg,
             separate_allowed_ips: true,
             extract_names_config_files: None,
             interfaces: None,
@@ -535,6 +537,7 @@ wireguard_latest_handshake_seconds{interface=\"wg0\",public_key=\"sUsR6xufQQ8Tf0
         let options = Options {
             verbose: true,
             prepend_sudo: true,
+            backend: Backend::Wg,
             separate_allowed_ips: false,
             extract_names_config_files: None,
             interfaces: None,
@@ -570,6 +573,7 @@ wireguard_latest_handshake_seconds{interface=\"wg0\",public_key=\"sUsR6xufQQ8Tf0
         let options = Options {
             verbose: true,
             prepend_sudo: true,
+            backend: Backend::Wg,
             separate_allowed_ips: false,
             extract_names_config_files: None,
             interfaces: None,
@@ -635,6 +639,7 @@ wireguard_latest_handshake_seconds{interface=\"wg0\",public_key=\"sUsR6xufQQ8Tf0
         let mut options = Options {
             verbose: true,
             prepend_sudo: true,
+            backend: Backend::Wg,
             separate_allowed_ips: false,
             extract_names_config_files: None,
             interfaces: None,

@@ -32,5 +32,14 @@ tokio                    = { version = "1.22.0", features = ["macros", "rt"] }
 prometheus_exporter_base = { version = "1.3.0", features = ["hyper_server"] }
 regex                    = "1.7.0"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+futures                  = "0.3"
+genetlink                = "0.3"
+netlink-packet-core      = "0.9"
+netlink-packet-generic   = "0.5"
+netlink-packet-wireguard = "0.5"
+base64                   = "0.13.1"
+libc                     = "0.2"
+
 [dev-dependencies]
 clippy = "0.0.302"
