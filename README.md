@@ -16,12 +16,13 @@
 
 ## Intro
 
-A Prometheus exporter for [WireGuard](https://www.wireguard.com), written in Rust. This tool exports the `wg show all dump` (or `wg show <interface> dump` if you specify a config file) results in a format that [Prometheus](https://prometheus.io/) can understand. The exporter is very light on your server resources, both in terms of memory and CPU usage. It's also built for Docker for the following CPU architectures: `amd64`, `386`, `arm64`, `armv7` and `armv6`.
+A Prometheus exporter for [WireGuard](https://www.wireguard.com), written in Rust. This tool exports the WireGuard status in a format that [Prometheus](https://prometheus.io/) can understand. On Linux the status is queried directly from the kernel through the generic netlink interface, so no `wg` executable is needed; the legacy `wg show all dump` (or `wg show <interface> dump` if you specify a config file) behavior is still available with `-b wg`. Like `wg show`, the netlink backend requires `CAP_NET_ADMIN` (root); see [Privileges](#privileges). The exporter is very light on your server resources, both in terms of memory and CPU usage. It's also built for Docker for the following CPU architectures: `amd64`, `386`, `arm64`, `armv7` and `armv6`.
 
 ![](extra/01.png)
 
 ## Changelog
 
+* The exporter now reads the WireGuard state directly from the kernel through generic netlink on Linux. The legacy `wg show ... dump` backend can be selected with `-b wg` (or with the `-a true` shorthand). Like `wg show`, the netlink backend requires root or `CAP_NET_ADMIN`; the exporter verifies this on startup and terminates with an explanatory error when the capability is missing.
 * From release [3.6.4](https://github.com/MindFlavor/prometheus_wireguard_exporter/releases/tag/3.6.4) the exporter optionally calculates the delta, in seconds, since the last handshake. The metric is `wireguard_latest_handshake_delay_seconds`. Thanks to [mmahacek](https://github.com/mmahacek) for the [idea](https://github.com/MindFlavor/prometheus_wireguard_exporter/issues/100).
 * From release [3.6.3](https://github.com/MindFlavor/prometheus_wireguard_exporter/releases/tag/3.6.3) the exporter automatically parses the systemd-networkd's peer syntax too (`[WireGuardPeer]` rather than `[Peer]`). Thanks to [mbonino](https://github.com/mbonino) for the PR (see https://github.com/MindFlavor/prometheus_wireguard_exporter/pull/92).
 * From release [3.6.1](https://github.com/MindFlavor/prometheus_wireguard_exporter/releases/tag/3.6.1) the exporter correctly escapes the double quotes in `friendly_name`. Thanks to [Steven Wood](https://github.com/stvnw) for finding the bug in #82.
@@ -52,6 +53,8 @@ Coming soon, subcribe to [#59](https://github.com/MindFlavor/prometheus_wireguar
     docker run -d --net=host --cap-add=NET_ADMIN --name wgexporter mindflavor/prometheus-wireguard-exporter
     ```
 
+    The image defaults to the legacy `wg` backend (with `sudo`), which needs `--cap-add=NET_ADMIN` because reading the WireGuard state requires `CAP_NET_ADMIN`. To use the netlink backend in the container instead, pass `-b netlink`: since the image runs as a non root user, you then also need to run the container as root (`--user 0`) so that the capability is effective. Netlink startup fails with an explanatory error when the capability is missing.
+
     ⚠️ If you encounter time issues on your 32 bit operating system, [check this](https://wiki.alpinelinux.org/wiki/Release_Notes_for_Alpine_3.13.0#time64_requirements)
 
 1. Check it's up by visiting [http://localhost:9586/metrics](http://localhost:9586/metrics)
@@ -72,9 +75,10 @@ docker build -t mindflavor/prometheus_wireguard_exporter https://github.com/Mind
 
 ### Build from source
 
-1. You need [Rust](https://www.rust-lang.org/tools/install) installed
+1. You need [Rust](https://www.rust-lang.org/tools/install) installed (1.75 or newer when building for Linux)
 1. You need [WireGuard](https://www.wireguard.com) installed on your host
-1. You need `wg` accessible in your path. The tool will call `wg show <interface(s)>|all dump` and of course will fail if the `wg` executable is not found.
+1. With the default `netlink` backend the exporter needs root or `CAP_NET_ADMIN`, see [Privileges](#privileges).
+1. If you use the legacy `wg` backend (`-b wg`, which is also the only backend available on non-Linux systems) you need `wg` accessible in your path. The tool will call `wg show <interface(s)>|all dump` and of course will fail if the `wg` executable is not found.
 1. You need some Wireguard interfaces running
 1. You need `git` installed
 1. Clone the repository with
@@ -119,16 +123,37 @@ prometheus_wireguard_exporter -a true -v true <...>
 | Parameter | Env | Mandatory | Valid values | Default | Accepts multiple occurrences? | Description |
 | -- | -- | -- | -- | -- | -- | -- |
 | `-v` | `PROMETHEUS_WIREGUARD_EXPORTER_VERBOSE_ENABLED` | No | `true` or `false` | `false` | No | Enable verbose mode.
-| `-a` | `PROMETHEUS_WIREGUARD_EXPORTER_PREPEND_SUDO_ENABLED` | No | `true` or `false` | `false` | No | Prepends sudo to `wg` commands.
+| `-a` | `PROMETHEUS_WIREGUARD_EXPORTER_PREPEND_SUDO_ENABLED` | No | `true` or `false` | `false` | No | Prepends sudo to the `wg` commands. Implies `--backend wg`.
+| `-b` | `PROMETHEUS_WIREGUARD_EXPORTER_BACKEND` | No | `netlink` or `wg` | `netlink` on Linux, `wg` elsewhere | No | Data source: `netlink` queries the kernel directly, `wg` runs the legacy `wg show ... dump` commands.
 | `-l` | `PROMETHEUS_WIREGUARD_EXPORTER_ADDRESS` | No | Any valid IP address | `0.0.0.0` | No | Specify the service address. This is the address your Prometheus instance should point to.
 | `-p` | `PROMETHEUS_WIREGUARD_EXPORTER_PORT` | No | Any valid port number | `9586` | No | Specify the service port. This is the port your Prometheus instance should point to.
 | `-n` | `PROMETHEUS_WIREGUARD_EXPORTER_CONFIG_FILE_NAMES` | No | Path to the wireguard configuration file | | Yes | This flag adds the *friendly_name* attribute or the *friendly_json* attributes to the exported entries. See [Friendly tags](#friendly-tags) for more details. Multiple files are allowed (they will be merged as a single file in memory so avoid duplicates).
 | `-s` | `PROMETHEUS_WIREGUARD_EXPORTER_SEPARATE_ALLOWED_IPS_ENABLED` | No | `true` or `false` | `false` | No | Enable the allowed ip + subnet split mode for the labels.
 | `-r` | `PROMETHEUS_WIREGUARD_EXPORTER_EXPORT_REMOTE_IP_AND_PORT_ENABLED` | No | `true` or `false` | `false` | No | Exports peer's remote ip and port as labels (if available).
-| `-i` | `PROMETHEUS_WIREGUARD_EXPORTER_INTERFACES` | No | Your interface name(s) | `all` | Yes | Specifies the interface(s) passed to the `wg show <interface> dump` parameter. Multiple parameters are allowed.
+| `-i` | `PROMETHEUS_WIREGUARD_EXPORTER_INTERFACES` | No | Your interface name(s) | `all` | Yes | Specifies the interface(s) to query. With the `wg` backend they are passed to the `wg show <interface> dump` command. Multiple parameters are allowed.
 | `-d` | `EXPORT_LATEST_HANDSHAKE_DELAY` | No | `true` or `false` | `false` | No | Adds the `wireguard_latest_handshake_delay_seconds` metric that automatically calculates the seconds passed since the last handshake. 
 
 Keep in mind that command line values take precedence over environment variables.
+
+### Backends
+
+The exporter can read the WireGuard status in two ways:
+
+| Backend | Flag | Notes |
+| -- | -- | -- |
+| `netlink` | `-b netlink` | Default on Linux. Queries the kernel directly through generic netlink: no `wg` executable and no `sudo` are needed, but the exporter process itself needs `CAP_NET_ADMIN` (or root) because the kernel rejects unprivileged `GET_DEVICE` requests. |
+| `wg` | `-b wg` | Legacy behavior. Runs `wg show <interface(s)>|all dump`; add `-a true` to prepend `sudo`. This is the only backend available on non-Linux systems. |
+
+`-a true` is a shorthand for `-b wg -a true`. Combining it with an explicit `-b netlink` is an error.
+
+### Privileges
+
+Reading the WireGuard state (both `wg show` and the netlink interface) requires `CAP_NET_ADMIN`. The difference is only how the capability is obtained:
+
+* `netlink`: the capability must be held by the exporter process itself. On startup the exporter checks its effective capabilities and exits with an explanatory error when `CAP_NET_ADMIN` is missing. Options are to run as root, to grant the capability to the binary with `setcap cap_net_admin+ep /path/to/prometheus_wireguard_exporter`, or to use systemd's `AmbientCapabilities=CAP_NET_ADMIN`. It is not possible to `sudo` individual netlink calls.
+* `wg`: the exporter either runs as root, or it runs as a normal user and prepends `sudo` with `-a true`, exactly as in previous releases.
+
+If granting the capability is not an option, run the exporter with `-b wg -a true`.
 
 Once started, the tool will listen on the specified port (or the default one, 9586, if not specified) and return a Prometheus valid response at the url `/metrics`. So to check if the tool is working properly simply browse the `http://localhost:9586/metrics` (or whichever port you choose).
 
@@ -264,7 +289,7 @@ wireguard_latest_handshake_seconds{interface="wg0",public_key="wTjv6hS6fKfNK+SzO
 
 ### Systemd service file
 
-Now add the exporter to the Prometheus exporters as usual. I recommend to start it as a service. It's necessary to run it as root or configure a sudo rule (if there is a non-root way to call `wg show all dump` please let me know). My systemd service file is like this one:
+Now add the exporter to the Prometheus exporters as usual. I recommend to start it as a service. With the default `netlink` backend the service needs `CAP_NET_ADMIN`: either run it as root (as below), or run it as an unprivileged user with `AmbientCapabilities=CAP_NET_ADMIN` (see the hardening example further down). If you use the legacy `wg` backend (`-b wg`) you need to run it as root or configure a sudo rule. My systemd service file is like this one:
 
 ```ini
 [Unit]
@@ -282,7 +307,7 @@ ExecStart=/usr/local/bin/prometheus_wireguard_exporter -n /etc/wireguard/peers.c
 WantedBy=multi-user.target
 ```
 
-Running it as normal user + hardening:
+Running it as normal user + hardening with the netlink backend:
 
 ```ini
 [Unit]
@@ -297,6 +322,8 @@ Type=simple
 Restart=on-failure
 EnvironmentFile=-/etc/conf.d/prometheus-wireguard-exporter
 ExecStart=/usr/local/bin/prometheus-wireguard-exporter $WIREGUARD_EXPORTER_ARGS
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
 PrivateTmp=yes
 ProtectHome=yes
 ProtectControlGroups=yes
@@ -310,7 +337,7 @@ ProtectProc=noaccess
 WantedBy=multi-user.target
 ```
 
-Most of the other systemd hardening options won't work because they block sudo. With the above unit, you can use the following sudo rule:
+With this unit use `-b netlink` (the default) and do not set `-a`. If you must use the legacy `wg` backend instead, the `sudo` call blocks most hardening options, so drop `AmbientCapabilities`, run the service with `-b wg -a true` and add the following sudo rule:
 
 ```
 wireguard_exporter ALL=(root) NOPASSWD: /usr/bin/wg
