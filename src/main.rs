@@ -152,6 +152,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
     info!("using options: {:?}", options);
 
+    // The netlink backend cannot query anything without CAP_NET_ADMIN, so
+    // refuse to start instead of serving empty metrics. The wg backend (also
+    // selected implicitly by -a true) is checked by the kernel/sudo instead.
+    #[cfg(target_os = "linux")]
+    if options.backend == Backend::Netlink {
+        if let Some(false) = wireguard_netlink::has_cap_net_admin() {
+            return Err(wireguard_netlink::CAP_NET_ADMIN_HINT.into());
+        }
+    }
+
     let bind: u16 = *matches.get_one("port").unwrap();
     let ip: IpAddr = *matches.get_one("addr").unwrap();
     let addr: std::net::SocketAddr = (ip, bind).into();

@@ -66,7 +66,7 @@ pub(crate) fn build_cli() -> Command {
                 .long("backend")
                 .env("PROMETHEUS_WIREGUARD_EXPORTER_BACKEND")
                 .value_parser(["netlink", "wg"])
-                .help("WireGuard data source: 'netlink' queries the kernel directly; 'wg' runs `wg show ... dump` (legacy)")
+                .help("WireGuard data source: 'netlink' queries the kernel directly (requires root or CAP_NET_ADMIN); 'wg' runs `wg show ... dump` (legacy)")
                 .default_value(if cfg!(target_os = "linux") { "netlink" } else { "wg" })
         )
         .arg(

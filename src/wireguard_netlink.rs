@@ -12,6 +12,34 @@ use netlink_packet_wireguard::{
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 
+/// The wireguard generic netlink family requires CAP_NET_ADMIN (kernel
+/// `GENL_UNS_ADMIN_PERM` on `WG_CMD_GET_DEVICE`), also for the read only
+/// `GET_DEVICE` dump.
+pub(crate) const CAP_NET_ADMIN_HINT: &str = "the netlink backend requires CAP_NET_ADMIN (or root): run the exporter as root, grant the capability (setcap cap_net_admin+ep <binary> or systemd AmbientCapabilities=CAP_NET_ADMIN), or use the legacy backend with -b wg";
+
+/// Checks the effective capabilities of the current process.
+///
+/// Returns `None` when `/proc/self/status` cannot be inspected.
+pub(crate) fn has_cap_net_admin() -> Option<bool> {
+    let contents = std::fs::read_to_string("/proc/self/status").ok()?;
+    parse_cap_effective(&contents).map(cap_net_admin_from_mask)
+}
+
+fn parse_cap_effective(contents: &str) -> Option<u64> {
+    contents
+        .lines()
+        .find_map(|line| line.strip_prefix("CapEff:"))
+        .and_then(|value| u64::from_str_radix(value.trim(), 16).ok())
+}
+
+/// Bit of CAP_NET_ADMIN in the capability masks of /proc/self/status
+/// (see `linux/capability.h`).
+const CAP_NET_ADMIN_BIT: u64 = 12;
+
+fn cap_net_admin_from_mask(mask: u64) -> bool {
+    mask & (1u64 << CAP_NET_ADMIN_BIT) != 0
+}
+
 /// Queries the kernel directly through the wireguard generic netlink family.
 ///
 /// The returned structure is the same produced by parsing `wg show ... dump`
@@ -54,6 +82,14 @@ async fn query_and_insert(
             wg.interfaces.insert(name.to_owned(), endpoints);
         }
         DeviceOutcome::Unavailable { errno, reason } => {
+            // Without CAP_NET_ADMIN nothing can be queried at all, so fail
+            // with an actionable error instead of exporting empty metrics.
+            if errno == Some(libc::EPERM) {
+                return Err(ExporterError::Netlink {
+                    e: CAP_NET_ADMIN_HINT.to_owned(),
+                });
+            }
+
             // ENODEV means the interface vanished while EOPNOTSUPP means it
             // exists but is not a WireGuard interface. Both are expected while
             // enumerating all the network interfaces. The old `wg` backend
@@ -433,8 +469,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_parse_cap_effective() {
+        let status = "Name:\ttest\nCapInh:\t0000000000000000\nCapEff:\t0000000000001000\nCapBnd:\t0000003fffffffff\n";
+        assert_eq!(parse_cap_effective(status), Some(0x1000));
+        assert_eq!(parse_cap_effective("Name:\ttest\n"), None);
+        assert_eq!(parse_cap_effective("CapEff:\tnot-hex\n"), None);
+    }
+
+    #[test]
+    fn test_cap_net_admin_from_mask() {
+        assert!(cap_net_admin_from_mask(1u64 << CAP_NET_ADMIN_BIT));
+        assert!(cap_net_admin_from_mask(u64::MAX));
+        assert!(!cap_net_admin_from_mask(0));
+        assert!(!cap_net_admin_from_mask(1u64 << (CAP_NET_ADMIN_BIT - 1)));
+        assert!(!cap_net_admin_from_mask(1u64 << (CAP_NET_ADMIN_BIT + 1)));
+    }
+
     /// Exercises connection setup, family resolution and the per-interface
-    /// error path without requiring any privilege or WireGuard interface.
+    /// error path. When the test runs without CAP_NET_ADMIN the query is
+    /// expected to fail with the capability hint.
     #[tokio::test]
     async fn test_query_non_wireguard_interface() {
         match query(&["lo".to_owned()]).await {
@@ -443,14 +497,19 @@ mod tests {
                     assert!(endpoints.is_empty());
                 }
             }
+            Err(ExporterError::Netlink { e }) if e == CAP_NET_ADMIN_HINT => {
+                eprintln!("query needs CAP_NET_ADMIN, as expected when unprivileged");
+            }
             // The wireguard generic netlink family is not available in every
             // environment (for example if the module is not loaded).
             Err(error) => eprintln!("skipping netlink integration test: {}", error),
         }
     }
 
-    /// Requires at least one WireGuard interface and a kernel with the
-    /// wireguard module loaded. Run with `cargo test -- --ignored`.
+    /// Requires at least one WireGuard interface, a kernel with the wireguard
+    /// module loaded and CAP_NET_ADMIN (run as root, or via
+    /// `unshare -rn` with the interfaces created in that namespace).
+    /// Run with `cargo test -- --ignored`.
     #[tokio::test]
     #[ignore]
     async fn test_query_all_real_devices() {
